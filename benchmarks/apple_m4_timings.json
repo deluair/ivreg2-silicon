@@ -1,0 +1,18 @@
+{
+  "hardware": "Apple M4 (arm64, macOS, StataNow 19.5 SE)",
+  "stata_ak91_2sls_iid_ms": 1718.0,
+  "stata_ak91_2sls_hc1_ms": 2804.0,
+  "stata_ak91_2sls_cl_ms": 3105.0,
+  "stata_ak91_liml_ms": 1052.0,
+  "stata_ak91_gmm_hc_ms": 1325.0,
+  "stata_ak91_gmm_cl_ms": 1674.0,
+  "stata_ak91_suite_ms": 11678.0,
+  "stata_card1_2sls_ms": 112.0,
+  "silicon_ak91_ms_median": 107.94516666666668,
+  "silicon_ak91_e2e_ms_median": 111.63479098468088,
+  "c_o3_ak91_ms_median": 590.2484583333334,
+  "c_o3_ak91_e2e_ms_median": 596.5308330196422,
+  "c_fast_ak91_ms_median": 231.48425,
+  "silicon_card1_ms_median": 0.088125,
+  "c_o3_card1_ms_median": 0.256125
+}
