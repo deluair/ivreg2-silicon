@@ -1,15 +1,19 @@
 """Download and pack primary-source public IV econometrics datasets into C2SIV001 binaries.
 
-Primary sources (zero synthetic/mock data):
-  1. Card (1995) College Proximity (N = 3,010 NLSY men):
+Primary sources (zero synthetic/mock data; SHA-256 verified against pinned digests):
+  1. Card (1995) College Proximity (N = 3,010 NLS Young Men):
      http://fmwww.bc.edu/ec-p/data/wooldridge/card.dta
      - data/card_1995.bin:        lwage ~ (educ = nearc4 nearc2) + exper + expersq + black + south + smsa
-     - data/card_1995_2endog.bin: lwage ~ (educ exper = nearc4 nearc2 age) + black + south + smsa
-                                  clustered by 1966 region x smsa66 (18 clusters)
+     - data/card_1995_2endog.bin: lwage ~ (educ smsa = nearc4 nearc2 smsa66 south66)
+                                  + exper + expersq + black + south, 18 reg66 x smsa66 clusters
   2. Angrist & Krueger (1991) 1980 US Census 5% PUMS men born 1930-1939 (N = 329,509):
      https://economics.mit.edu/sites/default/files/inline-files/QOB.rar
      - data/ak91_1980.bin:        lwklywge ~ (educ = 30 QOB x YOB dummies) + 9 YOB dummies + const
                                   clustered by state of birth (51 clusters)
+
+By default, verifies every downloaded source file and built .bin fixture against the pinned
+SHA-256 hashes in data/manifest.json without mutating data/manifest.json. Pass
+`--update-manifest` only when intentionally updating pinned receipts.
 
 Binary layout (C2SIV001, little-endian):
   Header (64 bytes, 8 x uint64):
@@ -33,12 +37,14 @@ Binary layout (C2SIV001, little-endian):
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import pathlib
 import shutil
 import struct
 import subprocess
+import sys
 import urllib.request
 
 import numpy as np
@@ -49,7 +55,9 @@ DATA_DIR = REPO_ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 
 CARD_URL = "http://fmwww.bc.edu/ec-p/data/wooldridge/card.dta"
+CARD_SHA256 = "95c2aa050a6f37324eebd424e97b9566d16c31a4b449fbd8d9a486ab4ae3f048"
 AK91_URL = "https://economics.mit.edu/sites/default/files/inline-files/QOB.rar"
+AK91_SHA256 = "f9f0cd1603c1490325e2a8fc8556dfd26a72bce2df5ae4ea6b535c93ed92dff3"
 MAGIC = b"C2SIV001"
 
 
@@ -61,16 +69,17 @@ def sha256_file(path: pathlib.Path) -> str:
     return h.hexdigest()
 
 
-def ensure_download(url: str, dst: pathlib.Path, cache_copy: pathlib.Path | None = None) -> pathlib.Path:
+def ensure_download(url: str, dst: pathlib.Path, expected_sha256: str) -> pathlib.Path:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.is_file() and dst.stat().st_size > 0:
-        return dst
-    if cache_copy is not None and cache_copy.is_file() and cache_copy.stat().st_size > 0:
-        shutil.copy2(cache_copy, dst)
-        return dst
-    req = urllib.request.Request(url, headers={"User-Agent": "ivreg2-silicon/0.1"})
-    with urllib.request.urlopen(req, timeout=60) as resp, dst.open("wb") as out:
-        shutil.copyfileobj(resp, out)
+    if not (dst.is_file() and dst.stat().st_size > 0):
+        req = urllib.request.Request(url, headers={"User-Agent": "ivreg2-silicon/0.1"})
+        with urllib.request.urlopen(req, timeout=60) as resp, dst.open("wb") as out:
+            shutil.copyfileobj(resp, out)
+    actual = sha256_file(dst)
+    if actual != expected_sha256:
+        raise ValueError(
+            f"Source SHA-256 mismatch for {dst}: got {actual}, expected pinned {expected_sha256}"
+        )
     return dst
 
 
@@ -156,18 +165,14 @@ def pack_c2siv001(
     }
 
 
-def build_all() -> dict:
+def build_all(update_manifest: bool = False) -> dict:
     RAW_DIR.mkdir(parents=True, exist_ok=True)
-    card_dta = ensure_download(CARD_URL, RAW_DIR / "card.dta", pathlib.Path("/tmp/ivreg2_raw/card.dta"))
-    qob_rar = ensure_download(AK91_URL, RAW_DIR / "QOB.rar", pathlib.Path("/tmp/ivreg2_raw/QOB.rar"))
+    card_dta = ensure_download(CARD_URL, RAW_DIR / "card.dta", CARD_SHA256)
+    qob_rar = ensure_download(AK91_URL, RAW_DIR / "QOB.rar", AK91_SHA256)
 
     qob_txt = RAW_DIR / "QOB"
     if not qob_txt.is_file():
-        tmp_qob = pathlib.Path("/tmp/ivreg2_raw/QOB")
-        if tmp_qob.is_file():
-            shutil.copy2(tmp_qob, qob_txt)
-        else:
-            subprocess.run(["bsdtar", "-xf", str(qob_rar), "-C", str(RAW_DIR)], check=True)
+        subprocess.run(["bsdtar", "-xf", str(qob_rar), "-C", str(RAW_DIR)], check=True)
 
     # 1. Card (1995) classic 1-endog spec
     card_df = pd.read_stata(card_dta)
@@ -194,7 +199,7 @@ def build_all() -> dict:
         cluster_ids=None,
     )
     card_meta["description"] = (
-        "Card (1995) College Proximity (N=3,010 NLSY men): "
+        "Card (1995) College Proximity (N=3,010 NLS Young Men): "
         "lwage ~ (educ = nearc4 nearc2) + exper + expersq + black + south + smsa"
     )
     card_meta["source_url"] = CARD_URL
@@ -273,7 +278,7 @@ def build_all() -> dict:
     ak_meta["source_sha256"] = sha256_file(qob_rar)
     ak_meta["committed_in_git"] = False
 
-    # Also save compact Stata .dta extracts in data/raw/ for mm4 StataNow 19.5 SE oracle verification
+    # Also save compact Stata .dta extracts in data/raw/ for reproducible StataNow 19.5 SE oracle verification
     card_cols = [
         "lwage",
         "educ",
@@ -308,8 +313,27 @@ def build_all() -> dict:
         "files": [card_meta, card2_meta, ak_meta],
     }
     manifest_path = DATA_DIR / "manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(f"Wrote {manifest_path} ({len(manifest['files'])} datasets)")
+    if update_manifest:
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        print(f"Updated pinned {manifest_path} ({len(manifest['files'])} datasets)")
+    else:
+        if not manifest_path.is_file():
+            raise FileNotFoundError(
+                f"Missing pinned manifest {manifest_path}; pass --update-manifest to create it."
+            )
+        pinned = json.loads(manifest_path.read_text(encoding="utf-8"))
+        pinned_by_file = {e["file"]: e for e in pinned.get("files", [])}
+        for entry in manifest["files"]:
+            exp = pinned_by_file.get(entry["file"])
+            if exp is None:
+                raise ValueError(f"Unpinned output file {entry['file']} not in {manifest_path}")
+            if entry["size_bytes"] != exp["size_bytes"] or entry["sha256"] != exp["sha256"]:
+                raise ValueError(
+                    f"Pinned SHA-256 mismatch for {entry['file']}: "
+                    f"built=({entry['size_bytes']}B, {entry['sha256']}) != "
+                    f"pinned=({exp['size_bytes']}B, {exp['sha256']})"
+                )
+        print(f"Verified all {len(manifest['files'])} built fixtures against pinned {manifest_path}")
     for entry in manifest["files"]:
         print(
             f"  {entry['file']}: N={entry['N']:,} K_endog={entry['K_endog']} "
@@ -320,4 +344,15 @@ def build_all() -> dict:
 
 
 if __name__ == "__main__":
-    build_all()
+    parser = argparse.ArgumentParser(description="Build and verify C2SIV001 benchmark fixtures.")
+    parser.add_argument(
+        "--update-manifest",
+        action="store_true",
+        help="Overwrite data/manifest.json with newly computed hashes (default: verify against pinned).",
+    )
+    args = parser.parse_args()
+    try:
+        build_all(update_manifest=args.update_manifest)
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)

@@ -14,16 +14,19 @@ echo "[2/6] Emitting build/silicon_ivreg2..."
 mkdir -p build
 PYTHONPATH=. python3 silicon/kernel_ivreg2.py
 
-echo "[3/6] Compiling build/c_ivreg2..."
-clang -O3 -mcpu=native -lm baselines/c/ivreg2.c -o build/c_ivreg2
+echo "[3/6] Compiling C baselines (unblocked + 2x4 NEON-blocked, -O3 and -O3 -ffast-math)..."
+clang -O3 -mcpu=native -Wall -Wextra -Werror -lm baselines/c/ivreg2.c -o build/c_ivreg2
+clang -O3 -ffast-math -mcpu=native -Wall -Wextra -Werror -lm baselines/c/ivreg2.c -o build/c_ivreg2_fast
+clang -O3 -mcpu=native -Wall -Wextra -Werror -lm baselines/c/ivreg2_simd.c -o build/c_ivreg2_simd
+clang -O3 -ffast-math -mcpu=native -Wall -Wextra -Werror -lm baselines/c/ivreg2_simd.c -o build/c_ivreg2_simd_fast
 
 echo "[4/6] Running ruff check..."
 uvx ruff check silicon/ baselines/python/ benchmarks/ scripts/ tests/
 
-echo "[5/6] Running pytest..."
-PYTHONPATH=. uv run --with numpy,pytest pytest -q
+echo "[5/6] Running pytest (hygiene, Class A parity, QR oracle, malformed/edge guards)..."
+PYTHONPATH=. uv run --with numpy,scipy,pytest pytest -q
 
-echo "[6/6] Verifying data/manifest.json SHA-256 receipts..."
+echo "[6/6] Verifying data/manifest.json pinned SHA-256 receipts..."
 python3 - <<'EOF'
 import hashlib
 import json
@@ -38,8 +41,8 @@ for entry in manifest["files"]:
         if entry.get("committed_in_git", True):
             print(f"ERROR: Missing committed manifest file {path}", file=sys.stderr)
             sys.exit(1)
-        print(f"NOTE: Optional large benchmark {path} not present locally (run scripts/build_data.py).")
-        continue
+        print(f"ERROR: Missing local benchmark fixture {path} (run scripts/build_data.py).", file=sys.stderr)
+        sys.exit(1)
     actual_size = path.stat().st_size
     if actual_size != entry["size_bytes"]:
         print(

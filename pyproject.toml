@@ -1,11 +1,11 @@
 [project]
 name = "ivreg2-silicon"
 version = "0.1.0"
-description = "Full Instrumental Variables Econometrics (2SLS, LIML, Fuller-1, Two-Step Efficient GMM, HC1/CRV1 SEs, Cragg-Donald/Kleibergen-Paap F, Hansen J, Exact Anderson-Rubin Weak-IV Inference) in Pure Raw ARM64 + NEON Machine Code"
+description = "Full Instrumental Variables Econometrics (2SLS, LIML, Fuller-1, Two-Step Efficient GMM, HC1/CRV1 SEs, Cragg-Donald/Kleibergen-Paap F, Hansen J, Closed-Form Asymptotic chi2 Anderson-Rubin Weak-IV Inference) in Pure Raw ARM64 + NEON Machine Code"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Md Deluair Hossen", email = "dulal1986@gmail.com" }]
+authors = [{ name = "Md Deluair Hossen", email = "deluair@users.noreply.github.com" }]
 # Core silicon emitter uses Python stdlib ONLY (zero dependencies!).
 dependencies = []
 

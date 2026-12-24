@@ -18,6 +18,7 @@ SYS_CLOSE = 6
 SYS_MUNMAP = 73
 SYS_MMAP = 197
 SYS_LSEEK = 199
+SYS_FSTAT64 = 339
 
 # mmap & open flags on macOS arm64
 PROT_READ = 1
@@ -45,10 +46,10 @@ def emit_write_literal(asm: Arm64Asm, label: str, text: bytes) -> None:
     asm.svc(0x80)
 
 
-def emit_mmap_anon(asm: Arm64Asm, size_reg: int, dst_reg: int) -> None:
+def emit_mmap_anon(asm: Arm64Asm, size_reg: int, dst_reg: int, err_code: int = 3) -> None:
     """Allocate anonymous RW virtual memory directly from XNU via SYS_mmap (no malloc!).
 
-    Clobbers x0-x5, x16. Result pointer placed in dst_reg.
+    Clobbers x0-x5, x16. Exits with `err_code` on mmap failure. Result pointer placed in dst_reg.
     """
     asm.movz(0, 0)  # addr = NULL
     if size_reg != 1:
@@ -59,6 +60,10 @@ def emit_mmap_anon(asm: Arm64Asm, size_reg: int, dst_reg: int) -> None:
     asm.movz(5, 0)  # offset = 0
     asm.movz(16, SYS_MMAP)
     asm.svc(0x80)
+    ok_lbl = f"_mmap_anon_ok_{asm.pc_offset}"
+    asm.b_cond("cc", ok_lbl)
+    emit_exit(asm, err_code)
+    asm.label(ok_lbl)
     if dst_reg != 0:
         asm.mov(dst_reg, 0)
 

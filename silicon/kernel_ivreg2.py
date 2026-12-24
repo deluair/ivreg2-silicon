@@ -6,13 +6,22 @@ All OS interaction uses direct XNU kernel traps (`svc #0x80`) and Apple Silicon
 hardware timer registers (`MRS CNTVCT_EL0` / `MRS CNTFRQ_EL0`).
 
 Implements the complete IV econometrics suite on `C2SIV001` memory-mapped binaries:
-  1. Row-blocked (B=512) 1x4 register-blocked 128-bit NEON FP64 Gram matrix G = W'W
+  1. Row-blocked (B=512) 2x4 register-blocked 128-bit NEON FP64 Gram matrix G = W'W
   2. 2SLS point estimates + IID / HC0 / HC1 / CRV1 clustered SEs
   3. LIML (closed-form 2x2 for K_endog=1, cyclic symmetric Jacobi for K_endog>1) + Fuller(1)
-  4. Two-Step Efficient GMM (HC & Cluster) + Hansen J Overidentification Test
+  4. Two-Step Efficient GMM (HC & Cluster, unscaled inverse optimal-weight SEs) + Hansen J
   5. First-Stage F (Cragg-Donald minimum eigenvalue & Kleibergen-Paap HC / Cluster rk Wald F)
-  6. Exact Anderson-Rubin Weak-IV Test (IID, HC, Cluster) + Closed-Form 95% AR Confidence Set
-  7. 17-significant-digit FP64 scientific notation output (pure ARM64, zero libc)
+  6. Closed-Form Asymptotic chi2 95% Homoskedastic Anderson-Rubin Set + Robust/Cluster AR Wald F
+  7. 17-significant-digit FP64 scientific notation output with NaN/Inf guards (pure ARM64, zero libc)
+
+Exit codes:
+  0: success
+  1: missing CLI argument
+  2: open() or fstat64() failed
+  3: read(), truncated/undersized file, or mmap() failed
+  4: invalid magic (expected C2SIV001)
+  5: invalid header dimensions, overflow, misaligned N_stride, out-of-range cluster ID, or non-finite input
+  6: numerically singular/rank-deficient matrix or non-positive variance/Cholesky diagonal
 """
 
 from __future__ import annotations
@@ -26,6 +35,7 @@ from silicon.runtime_helpers import (
     MAP_PRIVATE,
     PROT_READ,
     SYS_CLOSE,
+    SYS_FSTAT64,
     SYS_MMAP,
     SYS_MUNMAP,
     SYS_OPEN,
@@ -38,73 +48,73 @@ from silicon.runtime_helpers import (
 MAGIC_U64 = struct.unpack("<Q", b"C2SIV001")[0]
 TILE_B = 512
 
-# Exact 95th percentiles of chi2(df) for df = 1..64 (17-digit IEEE-754)
+# Exact 95th percentiles of chi2(df) for df = 1..64 (verified against scipy.stats.chi2.ppf(0.95, df))
 CHI2_95 = [
     0.0,
-    3.8414588206941240,
+    3.8414588206941205,
     5.9914645471079799,
     7.8147279032511765,
     9.4877290367811540,
     11.070497693516351,
     12.591587243743977,
-    14.067140449340169,
-    15.507313055865450,
-    16.918977604620448,
+    14.067140449340167,
+    15.507313055865453,
+    16.918977604620444,
     18.307038053275146,
-    19.675137572682491,
-    21.026069817483070,
-    22.362032494826934,
-    23.684791304840576,
-    24.995790139728616,
-    26.296227604864234,
-    27.587111638275340,
-    28.869299430392623,
-    30.143527205646161,
-    31.410432844230918,
-    32.670573340917315,
-    33.924438471443812,
-    35.172461626908060,
-    36.415028501807313,
-    37.652484133482770,
-    38.885138659830055,
+    19.675137572682495,
+    21.026069817483069,
+    22.362032494826938,
+    23.684791304840580,
+    24.995790139728619,
+    26.296227604864242,
+    27.587111638275328,
+    28.869299430392633,
+    30.143527205646144,
+    31.410432844230925,
+    32.670573340917308,
+    33.924438471443807,
+    35.172461626908039,
+    36.415028501807299,
+    37.652484133482766,
+    38.885138659830019,
     40.113272069413625,
-    41.337138151427391,
-    42.556967804292686,
-    43.772971825742188,
-    44.985343280365132,
-    46.194259520278470,
-    47.399883919080929,
+    41.337138151427403,
+    42.556967804292661,
+    43.772971825742161,
+    44.985343280365136,
+    46.194259520278486,
+    47.399883919080906,
     48.602367367294164,
-    49.801849568201836,
-    50.998460165710649,
-    52.192319730009042,
-    53.383540622969354,
-    54.572227758941736,
-    55.758479278887020,
-    56.942387146666424,
-    58.124037680868030,
-    59.303512026971397,
-    60.480886582336455,
-    61.656233376279554,
-    62.829620410996809,
-    64.001111969738725,
-    65.170768903569799,
-    66.338648881642159,
-    67.504806549541201,
-    68.669293769049707,
-    69.832159840499278,
-    70.993451709622706,
-    72.153214159482725,
-    73.311489989962297,
-    74.468320185645562,
-    75.623744074848625,
-    76.777799479088875,
-    77.930522854087272,
-    79.081944487848766,
-    80.232095679565564,
-    81.381006825902937,
-    82.528707447593372,
-    83.675260742720969,
+    49.801849568201831,
+    50.998460165710611,
+    52.192319730102902,
+    53.383540622969313,
+    54.572227758941743,
+    55.758479278887023,
+    56.942387146824089,
+    58.124037680868035,
+    59.303512026899796,
+    60.480886582336446,
+    61.656233376279566,
+    62.829620411408158,
+    64.001111972218027,
+    65.170768903569822,
+    66.338648862968796,
+    67.504806549541200,
+    68.669293912285781,
+    69.832160339848144,
+    70.993452833782271,
+    72.153216167023089,
+    73.311493029083238,
+    74.468324159309361,
+    75.623748469376054,
+    76.777803156061495,
+    77.930523805230422,
+    79.081944487848745,
+    80.232097848762720,
+    81.381015188899113,
+    82.528726541471798,
+    83.675260742720965,
 ]
 
 # Heap-resident STATE control block (base held in X28; zero `mov x*, sp`!)
@@ -232,9 +242,13 @@ def _emit_rodata_constants(asm: Arm64Asm) -> None:
     asm.add_f64_const("c_tenth", 0.1)
     asm.add_f64_const("c_1e3", 1000.0)
     asm.add_f64_const("c_1e16", 1e16)
-    asm.add_f64_const("c_eps_piv", 1e-300)
+    asm.add_f64_const("c_eps_piv_rel", 1e-12)
+    asm.add_f64_const("c_eps_abs", 1e-300)
+    asm.add_f64_const("c_eps_ar", 1e-13)
     asm.add_f64_const("c_eps_off", 1e-30)
     asm.add_f64_const("c_eps_apq", 1e-16)
+    asm.add_f64_const("c_pos_inf", float("inf"))
+    asm.add_f64_const("c_neg_inf", float("-inf"))
     asm.add_f64_const("c_wh_z", 1.6448536269514722)
     asm.add_f64_const("c_2_9", 2.0 / 9.0)
 
@@ -246,6 +260,9 @@ def _emit_rodata_constants(asm: Arm64Asm) -> None:
     # 65-entry exact chi2_95 lookup table (520 bytes)
     asm.add_rodata("tbl_chi2_95", b"".join(struct.pack("<d", v) for v in CHI2_95), align=8)
     asm.add_rodata("str_zero_sci", b"0.0000000000000000e+00", align=4)
+    asm.add_rodata("str_nan", b"nan", align=4)
+    asm.add_rodata("str_inf", b"inf", align=4)
+    asm.add_rodata("str_ninf", b"-inf", align=4)
     asm.add_rodata("str_nl", b"\n", align=4)
     asm.add_rodata("str_eq", b"=", align=4)
 
@@ -285,13 +302,46 @@ def _emit_print_u64(asm: Arm64Asm) -> None:
 def _emit_print_f64_17(asm: Arm64Asm) -> None:
     """Print D0 in 17-significant-digit scientific notation: [-]d.dddddddddddddddde[+-]dd(d).
 
+    Handles IEEE-754 NaN ("nan") and +/-Inf ("inf" / "-inf") explicitly before normalization.
     Zero libc! Preserves X19-X28, FP, LR. Clobbers X0-X16, D0-D4.
     """
     asm.label("_print_f64_17")
     asm.stp_pre(FP, LR, SP, -16)
     asm.sub_imm(SP, SP, 64)
 
+    # Explicit IEEE-754 NaN / +/-Inf check via raw 64-bit exponent [62:52] == 0x7FF
+    asm.fmov_x_d(9, 0)
+    asm.ubfx(10, 9, 52, 11)
+    asm.cmp_imm(10, 0x7FF)
+    asm.b_cond("ne", "_pf17_finite")
+    asm.ubfx(11, 9, 0, 52)
+    asm.cbz(11, "_pf17_is_inf")
+    asm.movz(0, 1)
+    asm.adr(1, "str_nan")
+    asm.movz(2, 3)
+    asm.movz(16, SYS_WRITE)
+    asm.svc(0x80)
+    asm.b("_pf17_ret")
+
+    asm.label("_pf17_is_inf")
+    asm.tbnz(9, 63, "_pf17_is_ninf")
+    asm.movz(0, 1)
+    asm.adr(1, "str_inf")
+    asm.movz(2, 3)
+    asm.movz(16, SYS_WRITE)
+    asm.svc(0x80)
+    asm.b("_pf17_ret")
+
+    asm.label("_pf17_is_ninf")
+    asm.movz(0, 1)
+    asm.adr(1, "str_ninf")
+    asm.movz(2, 4)
+    asm.movz(16, SYS_WRITE)
+    asm.svc(0x80)
+    asm.b("_pf17_ret")
+
     # Check exact zero
+    asm.label("_pf17_finite")
     asm.fcmp_d_zero(0)
     asm.b_cond("ne", "_pf17_nonzero")
     asm.movz(0, 1)
@@ -299,6 +349,7 @@ def _emit_print_f64_17(asm: Arm64Asm) -> None:
     asm.movz(2, 22)
     asm.movz(16, SYS_WRITE)
     asm.svc(0x80)
+    asm.label("_pf17_ret")
     asm.add_imm(SP, SP, 64)
     asm.ldp_post(FP, LR, SP, 16)
     asm.ret()
@@ -939,13 +990,13 @@ def _emit_mat_mul_family(asm: Arm64Asm) -> None:
 
 
 def _emit_mat_inv(asm: Arm64Asm) -> None:
-    """Gauss-Jordan n x n matrix inversion with partial pivoting.
+    """Gauss-Jordan n x n matrix inversion with partial pivoting and scale-aware singularity guard.
 
     Input: x0 = A, x1 = Ainv, x2 = n, x3 = aug (n x 2n scratch).
-    Preserves X19-X28, FP, LR. Exits with code 6 on singular matrix.
+    Preserves X19-X28, FP, LR. Exits with code 6 on singular, zero, or non-finite matrix.
     """
     asm.label("_mat_inv")
-    asm.stp_pre(FP, LR, SP, -80)
+    asm.stp_pre(FP, LR, SP, -96)
     asm.stp(19, 20, SP, 16)
     asm.stp(21, 22, SP, 32)
     asm.stp(23, 24, SP, 48)
@@ -959,8 +1010,9 @@ def _emit_mat_inv(asm: Arm64Asm) -> None:
 
     asm.ldr_d_lit(6, "c_one")
     asm.eor_v16b(7, 7, 7)
+    asm.eor_v16b(5, 5, 5)  # d5 = max_abs(A)
 
-    # Build [A | I]
+    # Build [A | I] while tracking max_abs(A) in d5
     asm.movz(9, 0)  # i
     asm.label("_inv_init_i")
     asm.cmp(9, 21)
@@ -972,6 +1024,11 @@ def _emit_mat_inv(asm: Arm64Asm) -> None:
     asm.mul(11, 9, 21)
     asm.add(11, 11, 10)
     asm.ldr_d_reg_lsl3(0, 19, 11)
+    asm.fabs_d(1, 0)
+    asm.fcmp_d(1, 5)
+    asm.b_cond("ls", "_inv_max_skip")
+    asm.fmov_d(5, 1)
+    asm.label("_inv_max_skip")
     asm.mul(12, 9, 23)
     asm.add(13, 12, 10)
     asm.str_d_reg_lsl3(0, 22, 13)
@@ -989,8 +1046,24 @@ def _emit_mat_inv(asm: Arm64Asm) -> None:
     asm.add_imm(9, 9, 1)
     asm.b("_inv_init_i")
 
-    # Gauss-Jordan elimination over col = 0..n-1
+    # Verify max_abs(A) is finite and > 1e-300; compute scale-aware pivot threshold 1e-12 * max_abs
     asm.label("_inv_elim")
+    asm.fmov_x_d(9, 5)
+    asm.ubfx(9, 9, 52, 11)
+    asm.cmp_imm(9, 0x7FF)
+    asm.b_cond("ne", "_inv_scale_fin")
+    emit_exit(asm, 6)
+    asm.label("_inv_scale_fin")
+    asm.ldr_d_lit(1, "c_eps_abs")
+    asm.fcmp_d(5, 1)
+    asm.b_cond("gt", "_inv_scale_ok")
+    emit_exit(asm, 6)
+    asm.label("_inv_scale_ok")
+    asm.ldr_d_lit(1, "c_eps_piv_rel")
+    asm.fmul_d(5, 5, 1)
+    asm.str_d(5, SP, 80)  # [SP, #80] = piv_thresh
+
+    # Gauss-Jordan elimination over col = 0..n-1
     asm.movz(24, 0)  # col
     asm.label("_inv_col")
     asm.cmp(24, 21)
@@ -1020,7 +1093,13 @@ def _emit_mat_inv(asm: Arm64Asm) -> None:
     asm.b("_inv_piv_loop")
 
     asm.label("_inv_piv_check")
-    asm.ldr_d_lit(1, "c_eps_piv")
+    asm.fmov_x_d(9, 0)
+    asm.ubfx(9, 9, 52, 11)
+    asm.cmp_imm(9, 0x7FF)
+    asm.b_cond("ne", "_inv_piv_fin")
+    emit_exit(asm, 6)
+    asm.label("_inv_piv_fin")
+    asm.ldr_d(1, SP, 80)
     asm.fcmp_d(0, 1)
     asm.b_cond("ge", "_inv_piv_ok")
     emit_exit(asm, 6)
@@ -1123,7 +1202,7 @@ def _emit_mat_inv(asm: Arm64Asm) -> None:
     asm.ldp(23, 24, SP, 48)
     asm.ldp(21, 22, SP, 32)
     asm.ldp(19, 20, SP, 16)
-    asm.ldp_post(FP, LR, SP, 80)
+    asm.ldp_post(FP, LR, SP, 96)
     asm.ret()
 
 
@@ -1167,6 +1246,17 @@ def _emit_cholesky_and_gen_eig(asm: Arm64Asm) -> None:
     asm.label("_chol_kdone")
     asm.cmp(9, 10)
     asm.b_cond("ne", "_chol_off")
+    # Guard: s must be strictly positive and finite before fsqrt
+    asm.fmov_x_d(15, 0)
+    asm.ubfx(15, 15, 52, 11)
+    asm.cmp_imm(15, 0x7FF)
+    asm.b_cond("ne", "_chol_fin")
+    emit_exit(asm, 6)
+    asm.label("_chol_fin")
+    asm.fcmp_d_zero(0)
+    asm.b_cond("gt", "_chol_pos")
+    emit_exit(asm, 6)
+    asm.label("_chol_pos")
     asm.fsqrt_d(0, 0)
     asm.str_d_reg_lsl3(0, 20, 12)
     asm.b("_chol_jnext")
@@ -1647,6 +1737,10 @@ def _emit_residual_and_meats(asm: Arm64Asm) -> None:
     asm.cmp(12, 23)
     asm.b_cond("hs", "_cl_a4_next")
     asm.ldr_w_reg_lsl2(13, 22, 12)  # g = cl[i]
+    asm.cmp(13, 26)
+    asm.b_cond("lo", "_cl_i4_gok")
+    emit_exit(asm, 5)
+    asm.label("_cl_i4_gok")
     asm.ldr_d_reg_lsl3(0, 19, 12)  # u[i]
     asm.ldr_d_reg_lsl3(1, 0, 12)
     asm.ldr_d_reg_lsl3(2, 1, 12)
@@ -1682,6 +1776,10 @@ def _emit_residual_and_meats(asm: Arm64Asm) -> None:
     asm.cmp(12, 23)
     asm.b_cond("hs", "_cl_anext")
     asm.ldr_w_reg_lsl2(13, 22, 12)  # g = cl[i]
+    asm.cmp(13, 26)
+    asm.b_cond("lo", "_cl_i_gok")
+    emit_exit(asm, 5)
+    asm.label("_cl_i_gok")
     asm.ldr_d_reg_lsl3(0, 19, 12)  # u[i]
     asm.ldr_d_reg_lsl3(1, 10, 12)  # za[i]
     asm.ldr_d_reg_lsl3(2, 11, 13)  # sc[g]
@@ -1854,8 +1952,25 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
     asm.label("_open_ok")
     asm.mov(20, 0)  # x20 = fd
 
+    # fstat64(fd, SP + 16) to read true on-disk st_size (offset 96 in 144-byte struct stat)
+    asm.sub_imm(SP, SP, 256)
+    asm.mov(0, 20)
+    asm.add_imm(1, SP, 16)
+    asm.movz(16, SYS_FSTAT64)
+    asm.svc(0x80)
+    asm.b_cond("cc", "_fstat_ok")
+    emit_exit(asm, 2)
+
+    asm.label("_fstat_ok")
+    asm.ldr(0, SP, 112)  # st_size at (SP + 16) + 96
+    asm.cmp_imm(0, 64)
+    asm.b_cond("ge", "_fstat_size_ok")
+    emit_exit(asm, 3)
+
+    asm.label("_fstat_size_ok")
+    asm.str(0, SP, 160)  # preserve actual_file_size across header read
+
     # Read 64-byte header into stack buffer at SP + 16 (avoids `mov x1, sp`!)
-    asm.sub_imm(SP, SP, 96)
     asm.mov(0, 20)
     asm.add_imm(1, SP, 16)
     asm.movz(2, 64)
@@ -1877,34 +1992,92 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
     emit_exit(asm, 4)
 
     asm.label("_magic_ok")
-    # Load header fields into callee-saved regs before freeing stack scratch
+    # Load header fields + actual_file_size before freeing stack scratch
     asm.ldr(19, SP, 24)  # N
     asm.ldr(21, SP, 32)  # K_endog
     asm.ldr(22, SP, 40)  # K_exog
     asm.ldr(23, SP, 48)  # L_excl
     asm.ldr(24, SP, 56)  # G_cl
     asm.ldr(25, SP, 64)  # N_stride
-    asm.add_imm(SP, SP, 96)
+    asm.ldr(17, SP, 160)  # actual_file_size from fstat64
+    asm.add_imm(SP, SP, 256)
+
+    # Full overflow-safe dimension, alignment, and identification validation (exit 5 on violation)
+    asm.cbz(19, "_bad_dim")
+    asm.mov_imm64(9, 100_000_000)
+    asm.cmp(19, 9)
+    asm.b_cond("hi", "_bad_dim")
+
+    asm.cbz(21, "_bad_dim")
+    asm.cmp_imm(21, 4095)
+    asm.b_cond("hi", "_bad_dim")
+
+    asm.cbz(22, "_bad_dim")
+    asm.cmp_imm(22, 4095)
+    asm.b_cond("hi", "_bad_dim")
+
+    asm.cmp(23, 21)  # require L_excl >= K_endog
+    asm.b_cond("lo", "_bad_dim")
+    asm.cmp_imm(23, 4095)
+    asm.b_cond("hi", "_bad_dim")
+
+    asm.cmp_imm(24, 1)  # require G_cl != 1
+    asm.b_cond("eq", "_bad_dim")
+    asm.cbz(24, "_gcl_dim_ok")
+    asm.cmp(24, 19)  # require G_cl <= N
+    asm.b_cond("hi", "_bad_dim")
+    asm.mov_imm64(9, 10_000_000)
+    asm.cmp(24, 9)
+    asm.b_cond("hi", "_bad_dim")
+    asm.label("_gcl_dim_ok")
+
+    asm.cmp(25, 19)  # require N_stride >= N
+    asm.b_cond("lo", "_bad_dim")
+    asm.mov_imm64(9, 100_000_004)
+    asm.cmp(25, 9)
+    asm.b_cond("hi", "_bad_dim")
+    asm.movz(9, 3)
+    asm.and_reg(9, 25, 9)  # require N_stride % 4 == 0
+    asm.cbnz(9, "_bad_dim")
 
     # Derived dims: K = K_endog + K_exog (x26), L = K_exog + L_excl (x27), M = 1 + K + L_excl (x15)
     asm.add(26, 21, 22)  # K
     asm.add(27, 22, 23)  # L
     asm.add_imm(15, 26, 1)
-    asm.add(15, 15, 23)  # M = 1 + K_endog + K_exog + L_excl
+    asm.add(15, 15, 23)  # M
+    asm.cmp_imm(15, 4095)
+    asm.b_cond("hi", "_bad_dim")
+    asm.cmp(19, 26)  # require N > K
+    asm.b_cond("ls", "_bad_dim")
+    asm.cmp(19, 27)  # require N > L
+    asm.b_cond("ls", "_bad_dim")
+    asm.mul(9, 27, 24)  # L * G_cl <= 500_000_000 (overflow guard for score buffer)
+    asm.mov_imm64(10, 500_000_000)
+    asm.cmp(9, 10)
+    asm.b_cond("hi", "_bad_dim")
+    asm.b("_dims_ok")
 
-    # Compute exact file_size = 64 + M * N_stride * 8 + (G_cl > 0 ? ((N*4 + 15) & ~15) : 0)
+    asm.label("_bad_dim")
+    emit_exit(asm, 5)
+
+    asm.label("_dims_ok")
+    # Compute minimum required byte size (overflow-free given M<=4095, N_stride<=1e8+4)
+    # min_size = 64 + M * N_stride * 8 + (G_cl > 0 ? N * 4 : 0)
     asm.mul(14, 15, 25)
     asm.lsl_imm(14, 14, 3)
     asm.add_imm(14, 14, 64)
     asm.cbz(24, "_fsize_nocl")
     asm.lsl_imm(13, 19, 2)
-    asm.add_imm(13, 13, 15)
-    asm.movn(12, 15)
-    asm.and_reg(13, 13, 12)
     asm.add(14, 14, 13)
     asm.label("_fsize_nocl")
 
-    # mmap input file RO
+    # Reject truncated files: require actual_file_size (x17) >= min_size (x14)
+    asm.cmp(17, 14)
+    asm.b_cond("hs", "_fsize_ok")
+    emit_exit(asm, 3)
+    asm.label("_fsize_ok")
+
+    # mmap input file RO (only mapped length <= actual_file_size)
     asm.movz(0, 0)
     asm.mov(1, 14)
     asm.movz(2, PROT_READ)
@@ -1923,6 +2096,24 @@ def _emit_stage0_open_and_alloc(asm: Arm64Asm) -> None:
     asm.mov(0, 20)
     asm.movz(16, SYS_CLOSE)
     asm.svc(0x80)
+
+    # Pre-validate all cluster IDs satisfy 0 <= cl[i] < G_cl before compute
+    asm.cbz(24, "_cl_precheck_done")
+    asm.mul(11, 15, 25)
+    asm.add_imm(10, 13, 64)
+    asm.add(10, 10, 11, shift_lsl=3)  # x10 = cl_ptr
+    asm.movz(9, 0)
+    asm.label("_cl_precheck_loop")
+    asm.cmp(9, 19)
+    asm.b_cond("hs", "_cl_precheck_done")
+    asm.ldr_w_reg_lsl2(11, 10, 9)
+    asm.cmp(11, 24)
+    asm.b_cond("lo", "_cl_precheck_next")
+    emit_exit(asm, 5)
+    asm.label("_cl_precheck_next")
+    asm.add_imm(9, 9, 1)
+    asm.b("_cl_precheck_loop")
+    asm.label("_cl_precheck_done")
 
     # Compute generous anonymous workspace size in x20 (STATE_HDR + all matrices + u + UZ_tile + scores)
     # Use x12 = max(M, L)
@@ -2118,6 +2309,23 @@ def _emit_stage1_gram(asm: Arm64Asm) -> None:
     asm.mov(1, 21)
     asm.bl("_mat_mirror")
 
+    # Reject any NaN/Inf in W: every non-finite entry makes diagonal G[a,a] = sum(W_a^2) NaN or +Inf
+    asm.movz(9, 0)
+    asm.label("_s1_fin_loop")
+    asm.cmp(9, 21)
+    asm.b_cond("hs", "_s1_fin_done")
+    asm.mul(10, 9, 21)
+    asm.add(10, 10, 9)
+    asm.ldr_reg_lsl3(11, 22, 10)
+    asm.ubfx(11, 11, 52, 11)
+    asm.cmp_imm(11, 0x7FF)
+    asm.b_cond("ne", "_s1_fin_next")
+    emit_exit(asm, 5)
+    asm.label("_s1_fin_next")
+    asm.add_imm(9, 9, 1)
+    asm.b("_s1_fin_loop")
+    asm.label("_s1_fin_done")
+
     # Extract Xty(K), Xtx(K x K), Zty(L), ZtZ(L x L), ZtX(L x K) from G(M x M)
     _ld(asm, 19, S_K)
     _ld(asm, 20, S_L)
@@ -2198,7 +2406,7 @@ def _emit_stage1_gram(asm: Arm64Asm) -> None:
 
 
 def _emit_diag_sqrt_scaled(asm: Arm64Asm, mat_slot: int, dst_slot: int, scale_dreg: int, lbl: str) -> None:
-    """dst[k] = sqrt(scale * mat[k*K + k]) for k = 0..K-1."""
+    """dst[k] = sqrt(scale * mat[k*K + k]) for k = 0..K-1; exits 6 if negative or non-finite."""
     _ld(asm, 19, mat_slot)
     _ld(asm, 20, dst_slot)
     _ld(asm, 21, S_K)
@@ -2210,6 +2418,16 @@ def _emit_diag_sqrt_scaled(asm: Arm64Asm, mat_slot: int, dst_slot: int, scale_dr
     asm.add(10, 10, 9)
     asm.ldr_d_reg_lsl3(0, 19, 10)
     asm.fmul_d(0, 0, scale_dreg)
+    asm.fmov_x_d(11, 0)
+    asm.ubfx(11, 11, 52, 11)
+    asm.cmp_imm(11, 0x7FF)
+    asm.b_cond("ne", f"{lbl}_fin")
+    emit_exit(asm, 6)
+    asm.label(f"{lbl}_fin")
+    asm.fcmp_d_zero(0)
+    asm.b_cond("ge", f"{lbl}_nonneg")
+    emit_exit(asm, 6)
+    asm.label(f"{lbl}_nonneg")
     asm.fsqrt_d(0, 0)
     asm.str_d_reg_lsl3(0, 20, 9)
     asm.add_imm(9, 9, 1)
@@ -2788,6 +3006,10 @@ def _emit_stage6_weakiv_and_ar(asm: Arm64Asm) -> None:
     # AR_F_IID = ((E0[0] - E1[0]) / L_excl) / (E1[0] / (N - L))
     asm.ldr_d(0, 19, 0)
     asm.ldr_d(1, 20, 0)
+    asm.fcmp_d_zero(1)
+    asm.b_cond("gt", "_s6_e10_pos")
+    emit_exit(asm, 6)
+    asm.label("_s6_e10_pos")
     asm.fsub_d(2, 0, 1)  # ed00
     asm.fdiv_d(3, 2, 6)
     asm.fdiv_d(4, 1, 7)
@@ -2804,13 +3026,17 @@ def _emit_stage6_weakiv_and_ar(asm: Arm64Asm) -> None:
     # E0, E1 are 2x2: offsets 0, 8, 16, 24
     asm.ldr_d(0, 19, 24)
     asm.ldr_d(1, 20, 24)
+    asm.fcmp_d_zero(1)
+    asm.b_cond("gt", "_s6_e11_pos")
+    emit_exit(asm, 6)
+    asm.label("_s6_e11_pos")
     asm.fsub_d(2, 0, 1)  # ed11
     asm.fdiv_d(3, 2, 6)
     asm.fdiv_d(4, 1, 7)
     asm.fdiv_d(3, 3, 4)
     _std(asm, 3, S_F_CD)
 
-    # Exact 95% chi2 critical value for df = L_excl
+    # Asymptotic 95% chi2 critical value for df = L_excl (Wilson-Hilferty for df > 64)
     asm.cmp_imm(23, 64)
     asm.b_cond("hi", "_s6_wh")
     asm.adr(9, "tbl_chi2_95")
@@ -2829,10 +3055,10 @@ def _emit_stage6_weakiv_and_ar(asm: Arm64Asm) -> None:
     asm.fmul_d(0, 0, 4)
     asm.fmul_d(0, 0, 6)
 
-    # Quadratic inequality for 95% AR CI: A*b^2 + B*b + C <= 0
-    # alpha = c_crit / (N - L)
+    # Quadratic/linear inequality for closed-form asymptotic chi2 95% AR CI: A*b^2 + B*b + C <= 0
+    # AR_CI_TYPE: 0=[lo,hi], 1=(-inf,lo]U[hi,+inf), 2=empty, 3=(-inf,+inf), 4=(-inf,hi], 5=[lo,+inf)
     asm.label("_s6_ar_quad")
-    asm.fdiv_d(5, 0, 7)  # d5 = alpha
+    asm.fdiv_d(5, 0, 7)  # d5 = alpha = c_crit / (N - L)
     asm.ldr_d(0, 19, 0)
     asm.ldr_d(1, 20, 0)
     asm.fsub_d(2, 0, 1)  # ed00
@@ -2851,7 +3077,19 @@ def _emit_stage6_weakiv_and_ar(asm: Arm64Asm) -> None:
     asm.fsub_d(2, 0, 1)  # ed11
     asm.fmsub_d(18, 5, 1, 2)  # d18 = qa = ed11 - alpha * E1[1,1]
 
-    # disc = qb^2 - 4*qa*qc
+    # Degenerate linear case: |qa| <= 1e-13 * (|qb| + |qc| + 1e-300)
+    asm.fabs_d(0, 18)
+    asm.fabs_d(1, 17)
+    asm.fabs_d(2, 16)
+    asm.fadd_d(3, 1, 2)
+    asm.ldr_d_lit(4, "c_eps_abs")
+    asm.fadd_d(3, 3, 4)
+    asm.ldr_d_lit(4, "c_eps_ar")
+    asm.fmul_d(3, 3, 4)
+    asm.fcmp_d(0, 3)
+    asm.b_cond("le", "_s6_qa_zero")
+
+    # Non-degenerate quadratic: disc = qb^2 - 4*qa*qc
     asm.fmul_d(19, 17, 17)
     asm.ldr_d_lit(3, "c_four")
     asm.fmul_d(4, 3, 18)
@@ -2859,7 +3097,7 @@ def _emit_stage6_weakiv_and_ar(asm: Arm64Asm) -> None:
 
     asm.fadd_d(20, 18, 18)  # d20 = 2 * qa
     asm.fcmp_d_zero(18)
-    asm.b_cond("ls", "_s6_qa_le0")
+    asm.b_cond("mi", "_s6_qa_neg")
 
     # qa > 0
     asm.fcmp_d_zero(19)
@@ -2876,6 +3114,43 @@ def _emit_stage6_weakiv_and_ar(asm: Arm64Asm) -> None:
     _std(asm, 2, S_AR_CI_HI)
     asm.b("_s6_kp_ar_rob")
 
+    # Degenerate linear inequality: qb * beta + qc <= 0
+    asm.label("_s6_qa_zero")
+    asm.fabs_d(1, 17)
+    asm.fabs_d(2, 16)
+    asm.ldr_d_lit(4, "c_eps_abs")
+    asm.fadd_d(2, 2, 4)
+    asm.ldr_d_lit(4, "c_eps_ar")
+    asm.fmul_d(2, 2, 4)
+    asm.fcmp_d(1, 2)
+    asm.b_cond("gt", "_s6_lin_nonzero")
+    # Constant inequality: qc <= 0 -> all R, else empty
+    asm.fcmp_d_zero(16)
+    asm.b_cond("le", "_s6_ar_all")
+    asm.b("_s6_ar_empty")
+
+    asm.label("_s6_lin_nonzero")
+    asm.fneg_d(0, 16)
+    asm.fdiv_d(0, 0, 17)  # root = -qc / qb
+    asm.fcmp_d_zero(17)
+    asm.b_cond("mi", "_s6_lin_right")
+    # qb > 0 => beta <= root: (-inf, root] (type 4)
+    asm.movz(9, 4)
+    _st(asm, 9, S_AR_CI_TYPE)
+    asm.ldr_d_lit(1, "c_neg_inf")
+    _std(asm, 1, S_AR_CI_LO)
+    _std(asm, 0, S_AR_CI_HI)
+    asm.b("_s6_kp_ar_rob")
+
+    asm.label("_s6_lin_right")
+    # qb < 0 => beta >= root: [root, +inf) (type 5)
+    asm.movz(9, 5)
+    _st(asm, 9, S_AR_CI_TYPE)
+    _std(asm, 0, S_AR_CI_LO)
+    asm.ldr_d_lit(1, "c_pos_inf")
+    _std(asm, 1, S_AR_CI_HI)
+    asm.b("_s6_kp_ar_rob")
+
     asm.label("_s6_ar_empty")
     asm.movz(9, 2)
     _st(asm, 9, S_AR_CI_TYPE)
@@ -2884,7 +3159,7 @@ def _emit_stage6_weakiv_and_ar(asm: Arm64Asm) -> None:
     _std(asm, 0, S_AR_CI_HI)
     asm.b("_s6_kp_ar_rob")
 
-    asm.label("_s6_qa_le0")
+    asm.label("_s6_qa_neg")
     asm.fcmp_d_zero(19)
     asm.b_cond("ls", "_s6_ar_all")
     asm.fsqrt_d(19, 19)
@@ -2902,9 +3177,10 @@ def _emit_stage6_weakiv_and_ar(asm: Arm64Asm) -> None:
     asm.label("_s6_ar_all")
     asm.movz(9, 3)
     _st(asm, 9, S_AR_CI_TYPE)
-    asm.eor_v16b(0, 0, 0)
+    asm.ldr_d_lit(0, "c_neg_inf")
+    asm.ldr_d_lit(1, "c_pos_inf")
     _std(asm, 0, S_AR_CI_LO)
-    _std(asm, 0, S_AR_CI_HI)
+    _std(asm, 1, S_AR_CI_HI)
 
     # First-stage residual for KP_F_HC and KP_F_CL
     asm.label("_s6_kp_ar_rob")

@@ -12,7 +12,7 @@
       "K_exog": 6,
       "L_excl": 2,
       "G_cl": 0,
-      "description": "Card (1995) College Proximity (N=3,010 NLSY men): lwage ~ (educ = nearc4 nearc2) + exper + expersq + black + south + smsa",
+      "description": "Card (1995) College Proximity (N=3,010 NLS Young Men): lwage ~ (educ = nearc4 nearc2) + exper + expersq + black + south + smsa",
       "source_url": "http://fmwww.bc.edu/ec-p/data/wooldridge/card.dta",
       "source_sha256": "95c2aa050a6f37324eebd424e97b9566d16c31a4b449fbd8d9a486ab4ae3f048",
       "committed_in_git": true

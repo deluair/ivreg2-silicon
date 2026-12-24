@@ -1,9 +1,9 @@
-"""Reference Python (NumPy + linearmodels) IV econometrics solver and StataNow 19.5 SE parity check.
+"""NumPy/SciPy Gram-based reference implementation of the ivreg2-silicon estimator suite.
 
-Implements exact closed-form 2SLS, LIML, Fuller(1), Two-Step Efficient GMM (HC & Cluster),
-IID / HC0 / HC1 / CRV1 standard errors, Cragg-Donald / Kleibergen-Paap first-stage F,
-Hansen J overidentification test, and exact Anderson-Rubin weak-IV test & 95% confidence set
-on C2SIV001 binary files.
+Implements 2SLS, LIML, Fuller(1), Two-Step Efficient GMM (HC & Cluster, unscaled inverse
+optimal-weight SEs), IID / HC0 / HC1 / CRV1 standard errors, Cragg-Donald / Kleibergen-Paap
+first-stage F, Hansen J overidentification test, and closed-form asymptotic chi2 95%
+homoskedastic Anderson-Rubin confidence set on C2SIV001 binary files.
 """
 
 from __future__ import annotations
@@ -105,8 +105,7 @@ def solve_ivreg2_numpy(data: dict) -> dict:
     if g_cl > 0:
         s_cl = _cluster_meat(u_2sls, z, cl, g_cl)
         v_cl_asymp = b_2sls @ s_cl @ b_2sls.T
-        # Stata ivregress 2sls, vce(cluster) uses G/(G-1) * (N-1)/(N-K) ONLY with small;
-        # without small, let's check exact factor!
+        # Asymptotic cluster VCE (Stata ivregress 2sls default) and finite-sample CRV1 (`small`).
         se_2sls_cl_asymp = np.sqrt(np.diag(v_cl_asymp))
         se_2sls_cl_g = np.sqrt((g_cl / (g_cl - 1.0)) * np.diag(v_cl_asymp))
         se_2sls_cl_small = np.sqrt(
@@ -143,8 +142,7 @@ def solve_ivreg2_numpy(data: dict) -> dict:
     beta_liml = h_liml_inv @ rhs_liml
     u_liml = y - x @ beta_liml
     rss_liml = float(u_liml @ u_liml)
-    # Standard k-class IID VCE vs Stata ivregress liml VCE:
-    # Stata ivregress liml uses V = sigma2 * (H_liml)^{-1} * (X'P_Z X - ...) or H_liml^{-1}?
+    # Homoskedastic k-class IID variance (matches Stata `ivregress liml` default without `small`).
     se_liml_iid_hinv = np.sqrt((rss_liml / n) * np.diag(h_liml_inv))
 
     k_fuller = lambda_liml - 1.0 / (n - l_dim)
@@ -207,27 +205,34 @@ def solve_ivreg2_numpy(data: dict) -> dict:
         else:
             f_kp_cl = None
 
-        # Exact Homoskedastic Anderson-Rubin F at beta_0 = 0 & 95% confidence set
+        # Homoskedastic Anderson-Rubin F at beta_0 = 0 & closed-form asymptotic chi2 95% AR set
         ar_f_iid = (e_diff[0, 0] / l_excl) / (e1[0, 0] / (n - l_dim))
-        f_crit = float(stats.f.ppf(0.95, l_excl, n - l_dim))
-        alpha = f_crit * l_excl / (n - l_dim)
+        c_crit = float(stats.chi2.ppf(0.95, l_excl))
+        alpha = c_crit / (n - l_dim)
         qa = e_diff[1, 1] - alpha * e1[1, 1]
         qb = -2.0 * (e_diff[0, 1] - alpha * e1[0, 1])
         qc = e_diff[0, 0] - alpha * e1[0, 0]
-        disc = qb * qb - 4.0 * qa * qc
-        if qa > 0.0:
-            if disc >= 0.0:
-                sdisc = np.sqrt(disc)
-                ar_ci = (0, (-qb - sdisc) / (2.0 * qa), (-qb + sdisc) / (2.0 * qa))
+        if abs(qa) <= 1e-13 * (abs(qb) + abs(qc) + 1e-300):
+            if abs(qb) <= 1e-13 * (abs(qc) + 1e-300):
+                ar_ci = (3, -np.inf, np.inf) if qc <= 0.0 else (2, 0.0, 0.0)
             else:
-                ar_ci = (2, np.nan, np.nan)
+                root = -qc / qb
+                ar_ci = (4, -np.inf, root) if qb > 0.0 else (5, root, np.inf)
         else:
-            if disc > 0.0:
-                sdisc = np.sqrt(disc)
-                r1, r2 = (-qb + sdisc) / (2.0 * qa), (-qb - sdisc) / (2.0 * qa)
-                ar_ci = (1, min(r1, r2), max(r1, r2))
+            disc = qb * qb - 4.0 * qa * qc
+            if qa > 0.0:
+                if disc >= 0.0:
+                    sdisc = np.sqrt(disc)
+                    ar_ci = (0, (-qb - sdisc) / (2.0 * qa), (-qb + sdisc) / (2.0 * qa))
+                else:
+                    ar_ci = (2, 0.0, 0.0)
             else:
-                ar_ci = (3, -np.inf, np.inf)
+                if disc > 0.0:
+                    sdisc = np.sqrt(disc)
+                    r1, r2 = (-qb + sdisc) / (2.0 * qa), (-qb - sdisc) / (2.0 * qa)
+                    ar_ci = (1, min(r1, r2), max(r1, r2))
+                else:
+                    ar_ci = (3, -np.inf, np.inf)
 
         # Robust / Cluster-Robust AR Wald F at H0: beta = 0
         gamma_full = ztz_inv @ zty
