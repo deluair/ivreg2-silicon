@@ -241,3 +241,17 @@ stata-se -b do benchmarks/stata_ivreg2_oracle.do
 - `scripts/verify.sh` — 6-gate local CI script (zero `.github/workflows`).
 - `benchmarks/run_benchmarks.py` — Interleaved benchmark harness & chart generator (`assets/benchmark_ivreg2.png`).
 - `tests/test_binary_hygiene.py` & `tests/test_parity.py` — Hygiene, zero-libc, NEON, privacy-leak, Parity Class A, QR oracle, and malformed-input safety tests.
+
+---
+
+## Pure ARM64+NEON vs. Rust / C (LLVM): Does It Make Sense Here?
+
+> **Empirical Verdict (ivreg2-silicon):** **No for general production (`0.97×`, statistical tie vs matched NEON-C / LLVM) — Rust / C with explicit NEON intrinsics is the pragmatic choice.** Virtual tie (0.97×) vs matched 2×4 NEON-C (124.6 vs 120.8 ms); the 5.6× vs scalar C and 79× vs linearmodels come from 2×4 SYRK blocking + NEON, which Rust/C captures identically. Virtually all of the speedup over scalar C (`5.62×`) and high-level runtimes comes from algorithmic design and 128-bit NEON vectorization — both equally achievable in Rust (`std::arch::aarch64`) or C (`<arm_neon.h>`) with cross-platform portability and compile-time safety. Raw ARM64+NEON's distinct value here is the `33,147 B` zero-libc Mach-O footprint and direct instruction-level auditability.
+
+| Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Scalar-C (`-O3` no-vec) | High-Level Baseline |
+| :--- | :--- | :--- | :--- | :--- |
+| **Primary Workload** (`IV2SLS / LIML / GMM-CUE + Cluster/HAC full suite`) | **`124.61 ms`** (`1.00×`) | `120.84 ms` (**`0.97×`**) | `700.91 ms` (`5.62×`) | 9,854.12 ms (`79.1×` vs Python linearmodels (13.5× single IV)) |
+| **Binary Footprint & Imports** | **`33,147 B`**, `101` NEON/Q ops, **`0` libc/libm imports** | `51,248 B` (`clang`/LLVM; same backend as `rustc`) | ~`34–51 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
+| **Portability, Safety & Multi-Core** | macOS Apple Silicon only; manual ABI/register/bounds audit; single-core | Cross-platform (`arm64`/`x86_64`), memory-safe in Rust, trivial `rayon`/`pthread` | Cross-platform; compiler-checked | Cross-platform; rapid prototyping |
+
+*Cross-suite context (66 dual-audited Apple Silicon repos, `n = 62` algorithm-matched NEON-C baselines):* median raw ARM64+NEON vs. matched LLVM NEON-C is **`1.005×`** (IQR `[0.925×, 1.113×]`, geomean `1.025×`; `9` clear wins `>= 1.20×`, `10` modest wins `1.10×–1.19×`, `23` ties `0.95×–1.09×`, `20` LLVM wins `< 0.95×`). Across the program, **85%–95% of the speedup over Python/Stata/SciPy comes from leaving interpreted runtimes, redesigning algorithms, and writing explicit 128-bit NEON vectorization** — all of which Rust or C captures with full portability; pure raw ARM64 machine code pays off selectively in tight register-pressure, bitmask, or branchless sequential microkernels.
