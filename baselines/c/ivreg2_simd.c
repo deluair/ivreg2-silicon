@@ -262,7 +262,7 @@ static double compute_residual_neon(
 }
 
 /* C(r x c) = A(r x m) * B(m x c) */
-static void mat_mul(const double *A, const double *B, double *C, uint64_t r, uint64_t m, uint64_t c) {
+static void mat_mul(const double * restrict A, const double * restrict B, double * restrict C, uint64_t r, uint64_t m, uint64_t c) {
     for (uint64_t i = 0; i < r; i++) {
         for (uint64_t j = 0; j < c; j++) {
             double s = 0.0;
@@ -275,7 +275,7 @@ static void mat_mul(const double *A, const double *B, double *C, uint64_t r, uin
 }
 
 /* C(r x c) = A'(r x m) * B(m x c) where A is (m x r) */
-static void mat_tmul(const double *A, const double *B, double *C, uint64_t m, uint64_t r, uint64_t c) {
+static void mat_tmul(const double * restrict A, const double * restrict B, double * restrict C, uint64_t m, uint64_t r, uint64_t c) {
     for (uint64_t i = 0; i < r; i++) {
         for (uint64_t j = 0; j < c; j++) {
             double s = 0.0;
@@ -288,7 +288,7 @@ static void mat_tmul(const double *A, const double *B, double *C, uint64_t m, ui
 }
 
 /* C(r x c) = A(r x m) * B'(m x c) where B is (c x m) */
-static void mat_mult(const double *A, const double *B, double *C, uint64_t r, uint64_t m, uint64_t c) {
+static void mat_mult(const double * restrict A, const double * restrict B, double * restrict C, uint64_t r, uint64_t m, uint64_t c) {
     for (uint64_t i = 0; i < r; i++) {
         for (uint64_t j = 0; j < c; j++) {
             double s = 0.0;
@@ -301,7 +301,7 @@ static void mat_mult(const double *A, const double *B, double *C, uint64_t r, ui
 }
 
 /* y(r) = A(r x c) * x(c) */
-static void mat_vec(const double *A, const double *x, double *y, uint64_t r, uint64_t c) {
+static void mat_vec(const double * restrict A, const double * restrict x, double * restrict y, uint64_t r, uint64_t c) {
     for (uint64_t i = 0; i < r; i++) {
         double s = 0.0;
         for (uint64_t j = 0; j < c; j++) {
@@ -510,14 +510,14 @@ static int compute_cl_meat_4col(
     mat_zero(scores, L * G_cl);
     uint64_t a = 0;
     for (; a + 4 <= L; a += 4) {
-        const double *za0 = Z_base + (a + 0) * N_stride;
-        const double *za1 = Z_base + (a + 1) * N_stride;
-        const double *za2 = Z_base + (a + 2) * N_stride;
-        const double *za3 = Z_base + (a + 3) * N_stride;
-        double *sc0 = scores + (a + 0) * G_cl;
-        double *sc1 = scores + (a + 1) * G_cl;
-        double *sc2 = scores + (a + 2) * G_cl;
-        double *sc3 = scores + (a + 3) * G_cl;
+        const double * restrict za0 = Z_base + (a + 0) * N_stride;
+        const double * restrict za1 = Z_base + (a + 1) * N_stride;
+        const double * restrict za2 = Z_base + (a + 2) * N_stride;
+        const double * restrict za3 = Z_base + (a + 3) * N_stride;
+        double * restrict sc0 = scores + (a + 0) * G_cl;
+        double * restrict sc1 = scores + (a + 1) * G_cl;
+        double * restrict sc2 = scores + (a + 2) * G_cl;
+        double * restrict sc3 = scores + (a + 3) * G_cl;
         for (uint64_t i = 0; i < N; i++) {
             uint32_t g = cl[i];
             if ((uint64_t)g >= G_cl) return -1;

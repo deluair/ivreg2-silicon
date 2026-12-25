@@ -5,7 +5,7 @@
 **Full Instrumental Variables Econometrics (`2SLS`, `LIML`, `Fuller-1`, Two-Step Efficient `GMM`, `HC1`/`CRV1` SEs, Cragg-Donald / Kleibergen-Paap F, Hansen J, and Closed-Form Asymptotic $\chi^2$ Anderson-Rubin Weak-IV Inference) in Pure Raw ARM64 + NEON Machine Code — Zero Compiler, Zero `libc`/`libm` Imports, `32.4 KiB`**
 
 [![Architecture](https://img.shields.io/badge/ISA-Apple%20Silicon%20ARM64%20%2B%20NEON-0F6B5E?style=flat-square)](#5-inside-the-33147-byte-binary-raw-arm64--2x4-neon-disassembly)
-[![Binary Size](https://img.shields.io/badge/Executable-32.4%20KiB%20(3%2C332%20instrs)-C78B2B?style=flat-square)](#5-inside-the-33147-byte-binary-raw-arm64--2x4-neon-disassembly)
+[![Binary Size](https://img.shields.io/badge/Executable-32.4%20KiB%20(3%2C348%20instrs)-C78B2B?style=flat-square)](#5-inside-the-33147-byte-binary-raw-arm64--2x4-neon-disassembly)
 [![Stata Parity](https://img.shields.io/badge/StataNow%2019.5%20SE%20ivregress-1e--13%20to%203.1e--9-1E2924?style=flat-square)](#3-high-precision-parity-class-a-verification-against-statanow-195-se)
 [![Speedup](https://img.shields.io/badge/AK91%20329k%20x%2030%20IVs-108x%20vs%20Stata%20(6%20calls)%20%7C%20Ties%202x4%20NEON%20C-B84A39?style=flat-square)](#1-headline-benchmarks-compute-only--end-to-end)
 [![License: MIT](https://img.shields.io/badge/License-MIT-4C6A78?style=flat-square)](LICENSE)
@@ -16,7 +16,7 @@
 
 **What happens when you compile the core instrumental-variables econometrics stack (`ivreg2` / `ivregress` / `weakiv`) straight from mathematical specification to raw 32-bit Apple Silicon ARM64 + 128-bit NEON machine code?**
 
-No Stata (`2.5+ GiB`). No Python / `linearmodels` / `statsmodels`. No `clang`, `as`, `ld`, `codesign`, or `libc`/`libm` function calls (only `/usr/lib/libSystem.B.dylib` is linked for XNU Mach-O loading, with `0` undefined symbols in `nm -u`). Just **one `33,147-byte` (`32.4 KiB`) standalone ad-hoc signed macOS ARM64 Mach-O executable** (`3,332` raw AArch64 instruction words, `47` FP64 NEON vector ALU opcodes incl. `22` `fmla.2d`, `33` `eor.16b` vector zero-clears, `21` 128-bit `Q` pair loads/stores, `0` `mov x*, sp` instructions, direct XNU `svc #0x80` syscalls, and hardware `CNTVCT_EL0` cycle timing) that computes the **entire IV suite in one shared Gram pass**:
+No Stata (`2.5+ GiB`). No Python / `linearmodels` / `statsmodels`. No `clang`, `as`, `ld`, `codesign`, or `libc`/`libm` function calls (only `/usr/lib/libSystem.B.dylib` is linked for XNU Mach-O loading, with `0` undefined symbols in `nm -u`). Just **one `33,147-byte` (`32.4 KiB`) standalone ad-hoc signed macOS ARM64 Mach-O executable** (`3,348` raw AArch64 instruction words, `57` FP64 NEON vector ALU opcodes incl. `28` `fmla.2d`, `37` `movi.2d #0` vector zero-idioms with `0` `eor.16b`, `24` 128-bit `Q` pair loads/stores, `0` `mov x*, sp` instructions, direct XNU `svc #0x80` syscalls, and hardware `CNTVCT_EL0` cycle timing) that computes the **entire IV suite in one shared Gram pass**:
 
 - **2SLS** point estimates + **IID**, **HC0**, **HC1**, and **CRV1** cluster-robust standard errors.
 - **LIML** (closed-form $2\times 2$ generalized eigenvalue for 1 endogenous regressor + cyclic symmetric Jacobi diagonalization for multi-endogenous models) and **Fuller(1)** bias-adjusted $k$-class estimates.
@@ -67,7 +67,7 @@ Benchmarked on two canonical primary-source empirical labor datasets using fresh
 
 ---
 
-## 2. How the `3,332`-Instruction Kernel Works
+## 2. How the `3,348`-Instruction Kernel Works
 
 ```mermaid
 flowchart LR
@@ -161,27 +161,28 @@ Zero synthetic or mock data in benchmarks. Every binary fixture is built reprodu
 ## 5. Inside the `33,147-Byte` Binary: Raw ARM64 & 2×4 NEON Disassembly
 
 Verification checks enforced on every run of `bash scripts/verify.sh`:
-- **Binary size:** `33,147 bytes` (`32.4 KiB` <= `48 KiB` budget; `3,332` 32-bit ARM64 instructions + `1,199 B` rodata + inline SHA-256 `LC_CODE_SIGNATURE`).
+- **Binary size:** `33,147 bytes` (`32.4 KiB` <= `48 KiB` budget; `3,348` 32-bit ARM64 instructions + `1,199 B` rodata + inline SHA-256 `LC_CODE_SIGNATURE`).
 - **Code signature:** `codesign -vvv build/silicon_ivreg2` -> `valid on disk`, `satisfies its Designated Requirement`.
 - **Zero `libc`/`libm` imports:** `nm -u build/silicon_ivreg2` exits `0` with empty stdout; `otool -L` lists only `/usr/lib/libSystem.B.dylib` (required by XNU's Mach-O loader).
 - **Zero `mov x*, sp` instructions:** verified across the full `otool -tV` disassembly.
-- **NEON 128-bit instruction breakdown (`otool -tV`):** **`47` FP64 vector ALU instructions** (`22` `fmla.2d`, `11` `fadd.2d`, `9` `faddp.2d`, `2` `fmls.2d`, `2` `fmul.2d`, `1` `dup.2d`), **`33` vector zero-clears** (`eor.16b`), and **`21` 128-bit `Q`-register pair loads/stores** (`17` `ldp q`, `4` `stp q`).
+- **NEON 128-bit instruction breakdown (`otool -tV`):** **`57` FP64 vector ALU instructions** (`28` `fmla.2d`, `14` `fadd.2d`, `10` `faddp.2d`, `2` `fmls.2d`, `2` `fmul.2d`, `1` `dup.2d`), **`37` `movi.2d #0` zero-idioms** (`0` `eor.16b`), and **`24` 128-bit `Q`-register pair loads/stores** (`20` `ldp q`, `4` `stp q`).
 
-Live disassembly of the 8-double unrolled NEON FP64 dot-product tail (`otool -tV build/silicon_ivreg2`):
+Live disassembly of the 1-branch 8-double unrolled NEON FP64 dot-product loop (`otool -tV build/silicon_ivreg2`):
 
 ```asm
-0000000100003430  cmp     x2, #0x8
-0000000100003434  b.lo    0x100003460
-0000000100003438  ldp     q4, q5, [x0], #0x20      ; load 4x FP64 from column A
-000000010000343c  ldp     q6, q7, [x1], #0x20      ; load 4x FP64 from column B
-0000000100003440  fmla.2d v0, v4, v6               ; 128-bit NEON FP64 FMA (acc 0)
-0000000100003444  fmla.2d v1, v5, v7               ; 128-bit NEON FP64 FMA (acc 1)
-0000000100003448  ldp     q16, q17, [x0], #0x20    ; unrolled 4x FP64 (column A)
-000000010000344c  ldp     q18, q19, [x1], #0x20    ; unrolled 4x FP64 (column B)
-0000000100003450  fmla.2d v2, v16, v18             ; 128-bit NEON FP64 FMA (acc 2)
-0000000100003454  fmla.2d v3, v17, v19             ; 128-bit NEON FP64 FMA (acc 3)
-0000000100003458  sub     x2, x2, #0x8
-000000010000345c  b       0x100003430
+0000000100003434  cmp     x2, #0x8
+0000000100003438  b.lo    0x100003468
+000000010000343c  ldp     q4, q5, [x0], #0x20      ; load 4x FP64 from column A
+0000000100003440  ldp     q6, q7, [x1], #0x20      ; load 4x FP64 from column B
+0000000100003444  fmla.2d v0, v4, v6               ; 128-bit NEON FP64 FMA (acc 0)
+0000000100003448  fmla.2d v1, v5, v7               ; 128-bit NEON FP64 FMA (acc 1)
+000000010000344c  ldp     q16, q17, [x0], #0x20    ; unrolled 4x FP64 (column A)
+0000000100003450  ldp     q18, q19, [x1], #0x20    ; unrolled 4x FP64 (column B)
+0000000100003454  fmla.2d v2, v16, v18             ; 128-bit NEON FP64 FMA (acc 2)
+0000000100003458  fmla.2d v3, v17, v19             ; 128-bit NEON FP64 FMA (acc 3)
+000000010000345c  sub     x2, x2, #0x8
+0000000100003460  cmp     x2, #0x8
+0000000100003464  b.hs    0x10000343c              ; 1-branch fused loop back-edge
 ```
 
 ---
@@ -251,7 +252,21 @@ stata-se -b do benchmarks/stata_ivreg2_oracle.do
 | Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Unblocked C (`-O3 -mcpu=native`) | High-Level Baseline |
 | :--- | :--- | :--- | :--- | :--- |
 | **Primary Workload** (`AK91: 2SLS / LIML / Fuller(1) / Two-Step GMM (HC & Cluster) + AR suite`) | **`124.61 ms`** (`1.00×`) | `120.84 ms` (**`0.97×`**) | `700.91 ms` (`5.62×`) | 9,854.11 ms (`79.1×` vs Python `linearmodels`; 13.5× single IV) |
-| **Binary Footprint & Imports** | **`33,147 B`**, `101` NEON/Q ops, **`0` libc/libm imports** | `51,248 B` (`clang`/LLVM; same backend as `rustc`) | `51,160 B` (`clang`/LLVM + `libm`) | Runtime + packages (`100+ MiB`) |
+| **Binary Footprint & Imports** | **`33,147 B`**, `118` NEON/Q ops, **`0` libc/libm imports** | `51,248 B` (`clang`/LLVM; same backend as `rustc`) | `51,160 B` (`clang`/LLVM + `libm`) | Runtime + packages (`100+ MiB`) |
 | **Portability, Safety & Multi-Core** | macOS Apple Silicon only; manual ABI/register/bounds audit; single-core | Cross-platform (`arm64`/`x86_64`), memory-safe in Rust, trivial `rayon`/`pthread` | Cross-platform; compiler-checked | Cross-platform; rapid prototyping |
+
+### Complete 66/66 Apple M5 Max Census Receipt (Dec 25, 2026)
+
+Live single-machine Apple M5 Max audit on the headline Angrist & Krueger (1991) workload (`N = 329,509`, `30` IVs, `51` clusters; `2` warmups + `21`-pair interleaved ABBA trials via `CNTVCT_EL0` / `mach_absolute_time`, excluding workspace allocation symmetrically on both sides):
+
+| Field | Value |
+| :--- | :--- |
+| **`arm64_ms`** | **`84.345 ms`** median (min `83.895 ms`; pre-audit M5 Max `89.272 ms`, `+5.8%` / `-4.93 ms` speedup) |
+| **`fair_c_ms`** | **`83.546 ms`** median (min `83.115 ms`; `clang -O3 -mcpu=native` strict IEEE-754 `<arm_neon.h>` `baselines/c/ivreg2_simd.c`) |
+| **`live_ratio`** | **`0.991×`** (`0.9905×` = `fair_c_ms / arm64_ms`; median pairwise ABBA ratio `0.9908×`) |
+| **`prior_ratio`** | `0.970×` (`120.84 ms / 124.61 ms` on prior Apple M5 run) |
+| **`handicap_fixed`** | ARM64: replaced all `33` `eor.16b` vector zero-clears with `movi.2d #0` zero-idioms, converted all hot 2-branch inner loops (`_syrk_2x4_inner`, `_nd4_loop8`, `_hc_fill_i`, `_res_copy`/`_res_ki`, `_cl_i4_loop`/`_cl_i_loop`, `_mz_loop4`) to 1-branch loops with out-of-line cluster bounds trap, and added single-stream `_neon_ssq4` self-dot matching clang's inlined diagonal/RSS loops. NEON-C: added `restrict` qualifiers to `sc0..sc3` in `compute_cl_meat_4col` and `mat_*` helpers. |
+| **`c_ffast_math_check`** | **PASS** — strict IEEE-754 (`clang -O3 -mcpu=native`, zero `-ffast-math`) used for `fair_c_ms`; max FP64 relative diff `7.20e-10` across all 161 AK91 metrics (`3.59e-11` Card 1-endog, `4.05e-11` Card 2-endog); `scripts/verify.sh` 6/6 gates PASS (`20/20` pytest). |
+| **`verdict`** | **STATISTICAL TIE (`0.991×`)** — raw ARM64+NEON and matched strict IEEE-754 NEON-C converge within `0.95%` on Apple M5 Max once both sides are cleanly micro-architected (`5.85×` faster than unblocked scalar `-O3` C at `504.9 ms`). |
 
 *Cross-suite context (66 dual-audited Apple Silicon repos, `n = 62` algorithm-matched NEON-C baselines):* median raw ARM64+NEON vs. matched LLVM NEON-C is **`1.005×`** (IQR `[0.925×, 1.113×]`, geomean `1.025×`; `9` clear wins `>= 1.20×`, `10` modest wins `1.10×–1.19×`, `23` ties `0.95×–1.09×`, `20` LLVM wins `< 0.95×`). Across the program, **85%–95% of the speedup over Python/Stata/SciPy comes from leaving interpreted runtimes, redesigning algorithms, and writing explicit 128-bit NEON vectorization** — all of which Rust or C captures with full portability; pure raw ARM64 machine code pays off selectively in tight register-pressure, bitmask, or branchless sequential microkernels.
