@@ -40,16 +40,16 @@ Benchmarked on two canonical primary-source empirical labor datasets using fresh
 
 | Engine & Hardware | Compute-Only (median) | End-to-End (median) | Relative Speed (Compute) | Notes |
 |---|---:|---:|---:|---|
-| **Matched 2×4 NEON-Blocked C (`clang -O3 -ffast-math`, Apple M5)** | **118.97 ms** | **123.85 ms** | **0.95× (ties ARM64)** | `baselines/c/ivreg2_simd.c`: same 2×4 SYRK, 4-col cluster & NEON residuals |
-| **Matched 2×4 NEON-Blocked C (`clang -O3` IEEE-754, Apple M5)** | **120.84 ms** | **126.18 ms** | **0.97× (ties ARM64)** | Strict IEEE-754 with explicit `<arm_neon.h>` intrinsics |
-| **Raw ARM64+NEON (`build/silicon_ivreg2`, `32.4 KiB`, Apple M5)** | **124.61 ms** | **130.14 ms** | **1.00× (M5)** | Zero compiler/libc; 2×4 register-blocked 16-acc NEON `fmla.2d` |
-| **Unblocked C (`clang -O3 -ffast-math`, Apple M5)** | 290.40 ms | 296.67 ms | 2.33× slower | `baselines/c/ivreg2.c`: `B=512` row-blocked scalar dot-products, 1-col cluster |
+| **Matched 2×4 NEON-Blocked C (`clang -O3 -ffast-math -mcpu=native`, Apple M5)** | **118.97 ms** | **123.85 ms** | **0.95× (ties ARM64)** | `baselines/c/ivreg2_simd.c`: same 2×4 SYRK, 4-col cluster & NEON residuals |
+| **Matched 2×4 NEON-Blocked C (`clang -O3 -mcpu=native` IEEE-754, Apple M5)** | **120.84 ms** | **126.18 ms** | **0.97× (ties ARM64)** | Strict IEEE-754 with explicit `<arm_neon.h>` intrinsics |
+| **Raw ARM64+NEON (`build/silicon_ivreg2`, `32.4 KiB`, Apple M5)** | **124.61 ms** | **130.13 ms** | **1.00× (M5)** | Zero compiler/libc; 2×4 register-blocked 16-acc NEON `fmla.2d` |
+| **Unblocked C (`clang -O3 -ffast-math -mcpu=native`, Apple M5)** | 290.40 ms | 296.67 ms | 2.33× slower | `baselines/c/ivreg2.c`: `B=512` row-blocked scalar dot-products, 1-col cluster |
 | **Python NumPy BLAS Gram Solver (Apple M5)** | 492.72 ms | — | 3.95× slower | `baselines/python/ivreg2_ref.py`: Apple Accelerate `W @ W.T` + `np.add.at` |
-| **Unblocked C (`clang -O3` IEEE-754, Apple M5)** | 700.91 ms | 706.32 ms | 5.62× slower | Strict FP64 scalar reduction order |
-| **Python `linearmodels` IV Suite (Apple M5)** | 9,854.12 ms | — | 79.1× slower | Single `IV2SLS` only: `1,678.82 ms` (`13.5×` slower) |
+| **Unblocked C (`clang -O3 -mcpu=native` IEEE-754, Apple M5)** | 700.91 ms | 706.32 ms | 5.62× slower | Strict FP64 scalar reduction order |
+| **Python `linearmodels` IV Suite (Apple M5)** | 9,854.11 ms | — | 79.1× slower | Single `IV2SLS` only: `1,678.82 ms` (`13.5×` slower) |
 | **Raw ARM64+NEON (`build/silicon_ivreg2`, `32.4 KiB`, Apple M4\*)** | **107.95 ms** | **111.63 ms** | **1.00× (M4\*)** | Same machine as StataNow 19.5 SE (`benchmarks/apple_m4_timings.json`) |
-| **Unblocked C (`clang -O3 -ffast-math`, Apple M4\*)** | 231.48 ms | — | 2.14× slower | Same Apple M4 machine |
-| **Unblocked C (`clang -O3` IEEE-754, Apple M4\*)** | 590.25 ms | 596.53 ms | 5.47× slower | Same Apple M4 machine |
+| **Unblocked C (`clang -O3 -ffast-math -mcpu=native`, Apple M4\*)** | 231.48 ms | — | 2.14× slower | Same Apple M4 machine |
+| **Unblocked C (`clang -O3 -mcpu=native` IEEE-754, Apple M4\*)** | 590.25 ms | 596.53 ms | 5.47× slower | Same Apple M4 machine |
 | **StataNow 19.5 SE `ivregress` Suite — 6 separate calls (Apple M4\*)** | **11,678.0 ms** | — | **108.2× slower** | Sum of 6 separate calls: 2SLS IID `1.72 s` + HC1 `2.80 s` + CL `3.11 s` + LIML `1.05 s` + GMM-HC `1.33 s` + GMM-CL `1.67 s` |
 
 > **Honest C Comparison (Blocked vs Unblocked):** When C is given the **exact same** 2×4 register-blocked NEON SYRK kernel, 4-column cluster score loop, column-order NEON residuals, and aligned timer boundary (`baselines/c/ivreg2_simd.c`), **blocked C ties / slightly edges raw ARM64** (`118.97 ms` `-ffast-math` and `120.84 ms` strict `-O3` vs `124.61 ms` raw ARM64 on Apple M5). The `2.33×` (`-ffast-math`) and `5.62×` (strict `-O3`) gaps are strictly against **unblocked scalar-loop C** (`baselines/c/ivreg2.c`). Both optimized implementations run **~79×–108× faster** than `linearmodels` and StataNow 19.5 SE.
@@ -170,18 +170,18 @@ Verification checks enforced on every run of `bash scripts/verify.sh`:
 Live disassembly of the 8-double unrolled NEON FP64 dot-product tail (`otool -tV build/silicon_ivreg2`):
 
 ```asm
-0000000100003000  cmp     x2, #0x8
-0000000100003004  b.lo    0x100003030
-0000000100003008  ldp     q4, q5, [x0], #0x20      ; load 4x FP64 from column A
-000000010000300c  ldp     q6, q7, [x1], #0x20      ; load 4x FP64 from column B
-0000000100003010  fmla.2d v0, v4, v6               ; 128-bit NEON FP64 FMA (acc 0)
-0000000100003014  fmla.2d v1, v5, v7               ; 128-bit NEON FP64 FMA (acc 1)
-0000000100003018  ldp     q16, q17, [x0], #0x20    ; unrolled 4x FP64 (column A)
-000000010000301c  ldp     q18, q19, [x1], #0x20    ; unrolled 4x FP64 (column B)
-0000000100003020  fmla.2d v2, v16, v18             ; 128-bit NEON FP64 FMA (acc 2)
-0000000100003024  fmla.2d v3, v17, v19             ; 128-bit NEON FP64 FMA (acc 3)
-0000000100003028  sub     x2, x2, #0x8
-000000010000302c  b       0x100003000
+0000000100003430  cmp     x2, #0x8
+0000000100003434  b.lo    0x100003460
+0000000100003438  ldp     q4, q5, [x0], #0x20      ; load 4x FP64 from column A
+000000010000343c  ldp     q6, q7, [x1], #0x20      ; load 4x FP64 from column B
+0000000100003440  fmla.2d v0, v4, v6               ; 128-bit NEON FP64 FMA (acc 0)
+0000000100003444  fmla.2d v1, v5, v7               ; 128-bit NEON FP64 FMA (acc 1)
+0000000100003448  ldp     q16, q17, [x0], #0x20    ; unrolled 4x FP64 (column A)
+000000010000344c  ldp     q18, q19, [x1], #0x20    ; unrolled 4x FP64 (column B)
+0000000100003450  fmla.2d v2, v16, v18             ; 128-bit NEON FP64 FMA (acc 2)
+0000000100003454  fmla.2d v3, v17, v19             ; 128-bit NEON FP64 FMA (acc 3)
+0000000100003458  sub     x2, x2, #0x8
+000000010000345c  b       0x100003430
 ```
 
 ---
@@ -248,10 +248,10 @@ stata-se -b do benchmarks/stata_ivreg2_oracle.do
 
 > **Empirical Verdict (ivreg2-silicon):** **No for general production (`0.97×`, statistical tie vs matched NEON-C / LLVM) — Rust / C with explicit NEON intrinsics is the pragmatic choice.** Virtual tie (0.97×) vs matched 2×4 NEON-C (124.6 vs 120.8 ms); the 5.6× vs scalar C and 79× vs linearmodels come from 2×4 SYRK blocking + NEON, which Rust/C captures identically. Virtually all of the speedup over scalar C (`5.62×`) and high-level runtimes comes from algorithmic design and 128-bit NEON vectorization — both equally achievable in Rust (`std::arch::aarch64`) or C (`<arm_neon.h>`) with cross-platform portability and compile-time safety. Raw ARM64+NEON's distinct value here is the `33,147 B` zero-libc Mach-O footprint and direct instruction-level auditability.
 
-| Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Scalar-C (`-O3` no-vec) | High-Level Baseline |
+| Comparison Dimension | Raw ARM64+NEON (this binary) | Matched NEON-C / LLVM (`-O3 -mcpu=native`) | Unblocked C (`-O3 -mcpu=native`) | High-Level Baseline |
 | :--- | :--- | :--- | :--- | :--- |
-| **Primary Workload** (`IV2SLS / LIML / GMM-CUE + Cluster/HAC full suite`) | **`124.61 ms`** (`1.00×`) | `120.84 ms` (**`0.97×`**) | `700.91 ms` (`5.62×`) | 9,854.12 ms (`79.1×` vs Python linearmodels (13.5× single IV)) |
-| **Binary Footprint & Imports** | **`33,147 B`**, `101` NEON/Q ops, **`0` libc/libm imports** | `51,248 B` (`clang`/LLVM; same backend as `rustc`) | ~`34–51 KiB` (`libm`) | Runtime + packages (`100+ MiB`) |
+| **Primary Workload** (`AK91: 2SLS / LIML / Fuller(1) / Two-Step GMM (HC & Cluster) + AR suite`) | **`124.61 ms`** (`1.00×`) | `120.84 ms` (**`0.97×`**) | `700.91 ms` (`5.62×`) | 9,854.11 ms (`79.1×` vs Python `linearmodels`; 13.5× single IV) |
+| **Binary Footprint & Imports** | **`33,147 B`**, `101` NEON/Q ops, **`0` libc/libm imports** | `51,248 B` (`clang`/LLVM; same backend as `rustc`) | `51,160 B` (`clang`/LLVM + `libm`) | Runtime + packages (`100+ MiB`) |
 | **Portability, Safety & Multi-Core** | macOS Apple Silicon only; manual ABI/register/bounds audit; single-core | Cross-platform (`arm64`/`x86_64`), memory-safe in Rust, trivial `rayon`/`pthread` | Cross-platform; compiler-checked | Cross-platform; rapid prototyping |
 
 *Cross-suite context (66 dual-audited Apple Silicon repos, `n = 62` algorithm-matched NEON-C baselines):* median raw ARM64+NEON vs. matched LLVM NEON-C is **`1.005×`** (IQR `[0.925×, 1.113×]`, geomean `1.025×`; `9` clear wins `>= 1.20×`, `10` modest wins `1.10×–1.19×`, `23` ties `0.95×–1.09×`, `20` LLVM wins `< 0.95×`). Across the program, **85%–95% of the speedup over Python/Stata/SciPy comes from leaving interpreted runtimes, redesigning algorithms, and writing explicit 128-bit NEON vectorization** — all of which Rust or C captures with full portability; pure raw ARM64 machine code pays off selectively in tight register-pressure, bitmask, or branchless sequential microkernels.

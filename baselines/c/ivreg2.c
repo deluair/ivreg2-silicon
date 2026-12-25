@@ -1,5 +1,5 @@
 /*
- * Unblocked C baseline for ivreg2-silicon (clang -O3 -mcpu=native and -O3 -ffast-math).
+ * Unblocked C baseline for ivreg2-silicon (clang -O3 -mcpu=native and -O3 -ffast-math -mcpu=native).
  *
  * Uses the same mathematical pipeline and C2SIV001 binary layout as silicon/kernel_ivreg2.py,
  * with row-blocked (B = 512) scalar dot-product loops and 1-column cluster accumulation.
